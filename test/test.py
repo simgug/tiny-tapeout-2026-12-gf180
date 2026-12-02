@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2024 Tiny Tapeout
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check UART cores, the released bridge chain, and the unconnected chip top."""
+"""Check UART cores, bridge transactions, and the connected GPIO chip top."""
 
 import os
 
@@ -138,16 +138,78 @@ async def rx_all_bytes_back_to_back(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
-async def unconnected_axi_has_no_serial_response(dut):
+async def assert_uart_idle(dut, cycles):
+    for _ in range(cycles):
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        assert int(dut.uart_tx.value) == 1, "writes must not produce UART acknowledgments"
+
+
+async def write_gpio(dut, address, value):
+    command = (0x80000000 | address).to_bytes(4, "big") + value.to_bytes(4, "big")
+    no_ack = cocotb.start_soon(assert_uart_idle(dut, 8 * 10 * CLOCKS_PER_BIT + 48))
+    for byte in command:
+        await send_frame(dut.uart_rx, byte)
+    # This fixed GPIO target has no external stalls; allow its registered updates.
+    await no_ack
+    await FallingEdge(dut.clk)
+
+
+async def read_gpio(dut, address, expected):
+    response = cocotb.start_soon(check_frames(dut.uart_tx, expected.to_bytes(4, "big"), timeout_us=50))
+    for byte in address.to_bytes(4, "big"):
+        await send_frame(dut.uart_rx, byte)
+    await response
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="us")
+async def uart_gpio_registers_and_pins(dut):
     await setup(dut)
-    # A stalled write followed by a read must not fabricate any UART response.
-    command = bytes.fromhex("80000120 89abcdef 00000240")
-    monitor = cocotb.start_soon(assert_idle(dut, cycles=(len(command) * 11 + 12) * CLOCKS_PER_BIT))
-    for value in command:
-        await send_frame(dut.uart_rx, value)
-        await Timer(BIT_PS, unit="ps")
-    await monitor
+    await read_gpio(dut, 0x00, 8)  # WIDTH register in the actual released RTL.
+    await read_gpio(dut, 0x04, 0xFF)  # MODE: 1=input, 0=output.
+    await read_gpio(dut, 0x08, 0)
+    dut.uio_in.value = 0xA6
+    await read_gpio(dut, 0x0C, 0xA6)
+
+    await write_gpio(dut, 0x08, 0x1234ABA5)
+    assert int(dut.uio_out.value) == 0xA5
+    assert int(dut.uio_oe.value) == 0
+    await read_gpio(dut, 0x08, 0xA5)  # Truncate writes and zero-extend reads.
+    await write_gpio(dut, 0x04, 0xF0)
+    assert int(dut.uio_oe.value) == 0x0F
+    assert int(dut.uio_out.value) == 0xA5
+    # Simulate pin sensing: low output nibble=5, external input nibble=B.
+    dut.uio_in.value = 0xB5
+    await read_gpio(dut, 0x0C, 0xB5)
+    await read_gpio(dut, 0x04, 0xF0)
+    await read_gpio(dut, 0x1004, 0xF0)  # The GPIO has only 12 address bits.
+    await read_gpio(dut, 0x05, 0)
+    await read_gpio(dut, 0x10, 0)
+    await write_gpio(dut, 0x00, 0xFFFFFFFF)
+    await read_gpio(dut, 0x00, 8)  # WIDTH is read-only.
+    await write_gpio(dut, 0x0C, 0)
+    await read_gpio(dut, 0x0C, 0xB5)  # INPUT is read-only.
+    await write_gpio(dut, 0x04, 0xFF)
+    await write_gpio(dut, 0x08, 0)
+    await assert_idle(dut)
+
+
+@cocotb.test(timeout_time=2500, timeout_unit="us")
+async def gpio_bit_mapping(dut):
+    await setup(dut)
+    for bit in range(8):
+        mask = 1 << bit
+        await write_gpio(dut, 0x04, 0xFF)
+        await write_gpio(dut, 0x08, mask)
+        assert int(dut.uio_oe.value) == 0
+        await write_gpio(dut, 0x04, 0xFF ^ mask)
+        assert int(dut.uio_oe.value) == mask
+        assert int(dut.uio_out.value) == mask
+        await read_gpio(dut, 0x04, 0xFF ^ mask)
+        await read_gpio(dut, 0x08, mask)
+    await write_gpio(dut, 0x04, 0xFF)
+    await write_gpio(dut, 0x08, 0)
+    await assert_idle(dut)
 
 
 @cocotb.test(skip=PIN_ONLY)
@@ -275,14 +337,28 @@ async def pin_interface_and_reset(dut):
     dut.uart_rx.value = 1
     await assert_idle(dut)
 
-    # Reset discards a partial command and a subsequent stalled read.
-    for value in [0x00, 0x00]:
+    # Reset a partial command, configure output pins, then reset again.
+    for value in [0x80, 0x00]:
         await send_frame(dut.uart_rx, value)
     await reset(dut)
-    for value in bytes.fromhex("00000120"):
-        await send_frame(dut.uart_rx, value)
-    await assert_idle(dut)
-    await reset(dut)
+    await read_gpio(dut, 0x00, 8)
+    await write_gpio(dut, 0x08, 0xFF)
+    await write_gpio(dut, 0x04, 0x00)
+    assert int(dut.uio_oe.value) == 0xFF
+    assert int(dut.uio_out.value) == 0xFF
+    reseter = cocotb.start_soon(reset(dut))
+    for _ in range(4):
+        await RisingEdge(dut.clk)
+        if int(dut.rst.value):
+            break
+    else:
+        raise AssertionError("reset was not asserted")
+    await Timer(CLOCK_PS // 3, unit="ps")
+    assert int(dut.uio_oe.value) == 0, "reset must release GPIO outputs"
+    assert int(dut.uio_out.value) == 0
+    await reseter
+    await read_gpio(dut, 0x04, 0xFF)
+    await read_gpio(dut, 0x08, 0)
     await assert_idle(dut)
 
 

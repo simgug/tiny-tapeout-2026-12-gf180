@@ -1154,6 +1154,203 @@ begin
 
 end RTL;
 
+-- Released AXI4L_GPIO from fpga-utilities v0.3.0, unmodified.
+-- Title: AXI4-Lite General Purpose Input-Output (GPIO)
+-- Author: Simone Guglielmino
+-- Version: 1.1.0
+-- Date: 13.11.2026
+-- Description: 
+--      AXI4-Lite GPIO interface with a 4 kB address space.
+
+library IEEE;
+    use IEEE.STD_LOGIC_1164.ALL;
+    use IEEE.NUMERIC_STD.ALL;
+    use IEEE.MATH_REAL.ALL;
+
+entity AXI4L_GPIO is
+    Generic (
+        GPIO_WIDTH      :       POSITIVE := 8
+    );
+    Port (
+        --  GLOBAL SIGNAL
+        AXI_ACLK        :   in  STD_LOGIC   := '0';
+        AXI_ARESETN     :   in  STD_LOGIC   := '1';
+
+        --  WRITE ADDRESS CHANNEL
+        AXI_AWADDR      :   in  STD_LOGIC_VECTOR(11 downto 0);  -- 4 kB address space
+        AXI_AWVALID     :   in  STD_LOGIC   := '0';
+        AXI_AWREADY     :   out STD_LOGIC   := '1';
+
+        --  WRITE DATA CHANNEL
+        AXI_WDATA       :   in  STD_LOGIC_VECTOR(31 downto 0);
+        AXI_WVALID      :   in  STD_LOGIC   := '0';
+        AXI_WREADY      :   out STD_LOGIC   := '1';
+
+        --  WRITE RESPONSE CHANNEL
+        AXI_BRESP       :   out STD_LOGIC_VECTOR(1 downto 0);
+        AXI_BVALID      :   out STD_LOGIC   := '0';
+        AXI_BREADY      :   in  STD_LOGIC   := '0';
+
+        --  READ ADDRESS CHANNEL
+        AXI_ARADDR      :   in  STD_LOGIC_VECTOR(11 downto 0);  -- 4 kB address space
+        AXI_ARVALID     :   in  STD_LOGIC   := '0';
+        AXI_ARREADY     :   out STD_LOGIC   := '1';
+
+        --  READ DATA CHANNEL
+        AXI_RDATA       :   out STD_LOGIC_VECTOR(31 downto 0);
+        AXI_RRESP       :   out STD_LOGIC_VECTOR(1 downto 0);
+        AXI_RVALID      :   out STD_LOGIC   := '0';
+        AXI_RREADY      :   in  STD_LOGIC   := '0';
+
+        -- CTRL
+        GPIO_I          :   in  STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0);
+        GPIO_O          :   out STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0);
+        GPIO_E          :   out STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0)
+    );
+end AXI4L_GPIO;
+
+architecture RTL of AXI4L_GPIO is
+    
+    signal MODE     : STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0) := (others => '0'); -- 1: Input, 0: Output
+    signal OREG     : STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0) := (others => '0'); -- Output register
+    signal IREG     : STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0) := (others => '0'); -- Input register
+
+    type AXI_WRITE_STATE_type is (wait_W_AW, wait_W, wait_AW, op, wait_B);
+        signal WSTATE   : AXI_WRITE_STATE_type := wait_W_AW;
+
+    --  WRITE ADDRESS CHANNEL
+    signal  AWADDR  : STD_LOGIC_VECTOR(11 downto 0);
+
+    --  WRITE DATA CHANNEL
+    signal  WDATA   : STD_LOGIC_VECTOR(GPIO_WIDTH - 1 downto 0);
+
+    type AXI_READ_STATE_type is (wait_AR, op, wait_R);
+        signal RSTATE   : AXI_READ_STATE_type := wait_AR;
+
+    --  READ ADDRESS CHANNEL        
+    signal  ARADDR  : STD_LOGIC_VECTOR(11 downto 0);
+
+begin
+
+    assert GPIO_WIDTH <= 32 
+        report "GPIO_WIDTH must be less than or equal to 32"
+        severity failure;
+
+    GPIO_pr : process (AXI_ACLK)
+    begin
+        if rising_edge(AXI_ACLK) then
+            if (AXI_ARESETN = '0') then
+                GPIO_O  <= (others => '0');
+                GPIO_E  <= (others => '1');
+                IREG    <= (others => '0');
+            else
+                IREG    <= GPIO_I;
+                GPIO_O  <= OREG;
+                GPIO_E  <= MODE;
+            end if;
+        end if;
+    end process;
+    
+    -- AXI4-Lite WRITE CHANNEL
+    WRITE_pr : process (AXI_ACLK)
+    begin
+        if rising_edge(AXI_ACLK) then
+            if (AXI_ARESETN = '0') then
+                WSTATE      <= wait_W_AW;
+                MODE        <= (others => '1');
+                OREG        <= (others => '0');
+            else
+                case WSTATE is
+                    when wait_W_AW  =>
+                        AWADDR      <= AXI_AWADDR;
+                        WDATA       <= AXI_WDATA(GPIO_WIDTH - 1 downto 0);
+                        if (AXI_AWVALID = '1' and AXI_WVALID = '1') then
+                            WSTATE      <= op;
+                        elsif (AXI_AWVALID = '1' and AXI_WVALID = '0') then
+                            WSTATE      <= wait_W;
+                        elsif (AXI_AWVALID = '0' and AXI_WVALID = '1') then
+                            WSTATE      <= wait_AW;
+                        end if;
+                    when wait_AW    =>
+                        AWADDR      <= AXI_AWADDR;
+                        if (AXI_AWVALID = '1') then
+                            WSTATE      <= op;
+                        end if;                                        
+                    when wait_W     =>
+                        WDATA       <= AXI_WDATA(GPIO_WIDTH - 1 downto 0);
+                        if (AXI_WVALID = '1') then
+                            WSTATE      <= op;
+                        end if;    
+                    when op         =>
+                        case AWADDR is
+                            when x"000"    =>
+                                null; -- Read only register
+                            when x"004"    =>
+                                MODE        <= WDATA;
+                            when x"008"    =>
+                                OREG        <= WDATA;
+                            when x"00C"    =>
+                                null; -- Read only register
+                            when others         =>
+                                null;
+                        end case;
+                        WSTATE      <= wait_B;
+                    when wait_B     =>
+                        if AXI_BREADY = '1' then                          
+                            WSTATE     <= wait_W_AW;
+                        end if;
+                end case;
+            end if;
+        end if;
+    end process;
+    
+    AXI_AWREADY <= '1' when (WSTATE = wait_W_AW or WSTATE = wait_AW) else '0';
+    AXI_WREADY  <= '1' when (WSTATE = wait_W_AW or WSTATE = wait_W) else '0';
+    AXI_BRESP   <= "00";
+    AXI_BVALID  <= '1' when (WSTATE = wait_B) else '0';
+    
+    -- AXI4-Lite READ CHANNEL
+    READ_pr : process (AXI_ACLK)
+    begin
+        if rising_edge(AXI_ACLK) then
+            if (AXI_ARESETN = '0') then
+                RSTATE<= wait_AR;
+            else
+                case RSTATE is
+                    when wait_AR    =>
+                        ARADDR      <= AXI_ARADDR;
+                        if (AXI_ARVALID = '1') then
+                            RSTATE      <= op;
+                        end if;         
+                    when op         =>
+                        case ARADDR is
+                            when x"000"    =>
+                                AXI_RDATA   <= std_logic_vector(to_unsigned(GPIO_WIDTH, 32));
+                            when x"004"    =>
+                                AXI_RDATA   <= (31 downto GPIO_WIDTH => '0') & MODE;
+                            when x"008"    =>
+                                AXI_RDATA   <= (31 downto GPIO_WIDTH => '0') & OREG;
+                            when x"00C"    =>
+                                AXI_RDATA   <= (31 downto GPIO_WIDTH => '0') & IREG;
+                            when others    =>
+                                AXI_RDATA   <= (others => '0');
+                        end case;
+                        RSTATE      <= wait_R;
+                    when wait_R     =>
+                        if (AXI_RREADY = '1') then
+                            RSTATE  <= wait_AR;
+                        end if;
+                end case;
+            end if;
+        end if;
+    end process;
+
+    AXI_ARREADY <= '1' when (RSTATE = wait_AR) else '0';
+    AXI_RRESP   <= "00";
+    AXI_RVALID  <= '1' when (RSTATE = wait_R) else '0';
+
+end RTL;
+
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 
@@ -1275,35 +1472,85 @@ entity tt_um_simgug is
 end tt_um_simgug;
 
 architecture RTL of tt_um_simgug is
+    signal AXI_AWADDR : STD_LOGIC_VECTOR(31 downto 0);
+    signal AXI_AWVALID : STD_LOGIC;
+    signal AXI_AWREADY : STD_LOGIC;
+    signal AXI_WDATA : STD_LOGIC_VECTOR(31 downto 0);
+    signal AXI_WVALID : STD_LOGIC;
+    signal AXI_WREADY : STD_LOGIC;
+    signal AXI_BRESP : STD_LOGIC_VECTOR(1 downto 0);
+    signal AXI_BVALID : STD_LOGIC;
+    signal AXI_BREADY : STD_LOGIC;
+    signal AXI_ARADDR : STD_LOGIC_VECTOR(31 downto 0);
+    signal AXI_ARVALID : STD_LOGIC;
+    signal AXI_ARREADY : STD_LOGIC;
+    signal AXI_RDATA : STD_LOGIC_VECTOR(31 downto 0);
+    signal AXI_RRESP : STD_LOGIC_VECTOR(1 downto 0);
+    signal AXI_RVALID : STD_LOGIC;
+    signal AXI_RREADY : STD_LOGIC;
+    signal gpio_input_meta, gpio_input_sync : std_logic_vector(7 downto 0);
+    signal gpio_input_enable : std_logic_vector(7 downto 0);
 begin
     uo_out(7 downto 1) <= (others => '0');
-    uio_out <= (others => '0');
-    uio_oe <= (others => '0');
-    -- ena is advisory; the UART runs continuously while clk is supplied.
-    -- No AXI4-Lite target yet: outputs open, response/ready inputs inactive.
+    -- The released GPIO uses 1=input; Tiny Tapeout uses 1=output.
+    uio_oe <= not gpio_input_enable;
+    -- ena is advisory; the design runs continuously while clk is supplied.
+
+    -- Two sampling stages before the GPIO's own input register.
+    process(clk)
+    begin
+        if rising_edge(clk) then
+            if rst_n = '0' then
+                gpio_input_meta <= (others => '0');
+                gpio_input_sync <= (others => '0');
+            else
+                gpio_input_meta <= uio_in;
+                gpio_input_sync <= gpio_input_meta;
+            end if;
+        end if;
+    end process;
+
     u_UART_BRIDGE : entity work.UART_AXI4L
         generic map (UART_CLK_HZ => UART_CLK_HZ, SYS_CLK_HZ => SYS_CLK_HZ)
         port map (
             CLK => clk, RST => not rst_n,
             UART_RX => ui_in(0), UART_TX => uo_out(0),
-            AXI_AWADDR => open,
-            AXI_AWVALID => open,
-            AXI_AWREADY => '0',
+            AXI_AWADDR => AXI_AWADDR,
+            AXI_AWVALID => AXI_AWVALID,
+            AXI_AWREADY => AXI_AWREADY,
             AXI_AWPROT => open,
-            AXI_WDATA => open,
+            AXI_WDATA => AXI_WDATA,
             AXI_WSTRB => open,
-            AXI_WVALID => open,
-            AXI_WREADY => '0',
-            AXI_BRESP => (others => '0'),
-            AXI_BVALID => '0',
-            AXI_BREADY => open,
-            AXI_ARADDR => open,
-            AXI_ARVALID => open,
-            AXI_ARREADY => '0',
+            AXI_WVALID => AXI_WVALID,
+            AXI_WREADY => AXI_WREADY,
+            AXI_BRESP => AXI_BRESP,
+            AXI_BVALID => AXI_BVALID,
+            AXI_BREADY => AXI_BREADY,
+            AXI_ARADDR => AXI_ARADDR,
+            AXI_ARVALID => AXI_ARVALID,
+            AXI_ARREADY => AXI_ARREADY,
             AXI_ARPROT => open,
-            AXI_RDATA => (others => '0'),
-            AXI_RRESP => (others => '0'),
-            AXI_RVALID => '0',
-            AXI_RREADY => open
+            AXI_RDATA => AXI_RDATA,
+            AXI_RRESP => AXI_RRESP,
+            AXI_RVALID => AXI_RVALID,
+            AXI_RREADY => AXI_RREADY
+        );
+
+    u_GPIO : entity work.AXI4L_GPIO
+        generic map (GPIO_WIDTH => 8)
+        port map (
+            AXI_ACLK => clk, AXI_ARESETN => rst_n,
+            AXI_AWADDR => AXI_AWADDR(11 downto 0),
+            AXI_AWVALID => AXI_AWVALID, AXI_AWREADY => AXI_AWREADY,
+            AXI_WDATA => AXI_WDATA, AXI_WVALID => AXI_WVALID,
+            AXI_WREADY => AXI_WREADY,
+            AXI_BRESP => AXI_BRESP, AXI_BVALID => AXI_BVALID,
+            AXI_BREADY => AXI_BREADY,
+            AXI_ARADDR => AXI_ARADDR(11 downto 0),
+            AXI_ARVALID => AXI_ARVALID, AXI_ARREADY => AXI_ARREADY,
+            AXI_RDATA => AXI_RDATA, AXI_RRESP => AXI_RRESP,
+            AXI_RVALID => AXI_RVALID, AXI_RREADY => AXI_RREADY,
+            GPIO_I => gpio_input_sync, GPIO_O => uio_out,
+            GPIO_E => gpio_input_enable
         );
 end architecture;

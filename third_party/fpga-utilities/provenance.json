@@ -12,5 +12,14 @@
     "hdl/AXI4L_WRITE.vhd": "bb5431b49211851194e745970f2209337f2c733f7ff0c3c2084c017a10a1b4f5",
     "hdl/AXI4L_READ.vhd": "f76b4a438e54767eec2a42849051dc218577e0786a1e401722798702e0989c59",
     "hdl/AXI4S_TO_AXI4L.vhd": "b99a76fb60459ca83fbdf4a15c69ab2dd3b8ddae5c71015e2780481e83df379d"
+  },
+  "gpio": {
+    "tag": "v0.3.0",
+    "asset": "AXI4L_GPIO.zip",
+    "url": "https://github.com/simgug/fpga-utilities/releases/download/v0.3.0/AXI4L_GPIO.zip",
+    "sha256": "8a81ddffc1b7c64d135a1ec871df7d32fe179b641013a0894cc91e2f31fbc310",
+    "sources": {
+      "hdl/AXI4L_GPIO.vhd": "9b45e3f1c6f4202538b12e8c28bf7a284b887a167043b01021615a33a9795be2"
+    }
   }
 }

@@ -34,10 +34,14 @@ invocation. Do not split it into separately converted files or rename it to
 ## Coverage
 
 - Reset and idle levels, Tiny Tapeout pin mapping, unused outputs, and reset
-  recovery during partial commands and stalled reads.
+  recovery during partial commands and release of driven GPIO pins.
 - All 256 TX bytes, checking start/data/stop levels every system-clock interval.
 - All 256 RX bytes as consecutive frames, with serial edges offset from `CLK`.
-- No fabricated UART response from the chip top's unconnected AXI4-Lite port.
+- Real UART access to the connected GPIO: WIDTH/MODE/OUTPUT/INPUT registers,
+  zero extension/write truncation, read-only and unmapped accesses, 4 KiB
+  aliases, mixed directions, and stable sampled inputs.
+- All eight GPIO data/enable bit mappings, including active-high Tiny Tapeout
+  output enables and reset release of driven pins.
 - Concurrent standalone RX/TX.
 - Complete UART RX -> released bridge -> UART TX transactions against a
   simulation-only AXI4-Lite target, including an independently stalled write,
@@ -72,11 +76,11 @@ python -m cocotb_tools.check_results results.xml
 
 Run from the repository root and set `PDK_ROOT` to the directory containing
 `gf180mcuD`. `GATES=yes` selects the template's Icarus/GF180 flow and `tb.v`;
-it does not require GHDL. The three pin-level tests check reset/idle, absence of responses with the
-AXI4-Lite target disconnected, and pin/reset behavior. Nine standalone-core
-and simulation-target tests are skipped because those extra instances are
-absent from the hardened design. These pin tests cannot qualify bridge logic
-that synthesis removes when the target is unconnected. The gate-level waveform is `tb.fst`.
+it does not require GHDL. Four pin-level tests exercise reset/idle, UART GPIO
+register/pin access, all eight GPIO bit mappings, and pin/reset behavior.
+Nine standalone-core and simulation-target tests are skipped because those
+extra instances are absent from the hardened design. The native suite runs
+all 13 tests. The gate-level waveform is `tb.fst`.
 
 The standalone test action installs GHDL, runs the native VHDL suite with
 `SIM=ghdl`, and uploads `results.xml` and `tb.vcd`. The GDS action provisions

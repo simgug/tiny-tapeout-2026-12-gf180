@@ -1,11 +1,12 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Tiny Tapeout GF180 UART to AXI4-Lite
+# Tiny Tapeout GF180 UART to AXI4-Lite GPIO
 
-`UART_RX -> AXI4S_TO_AXI4L -> UART_TX`, using the bridge from
+`UART_RX -> AXI4S_TO_AXI4L -> UART_TX`, with the AXI4-Lite master connected
+to eight-bit GPIO on `uio[7:0]`. The bridge and GPIO are from
 [simgug/fpga-utilities v0.3.0](https://github.com/simgug/fpga-utilities/releases/tag/v0.3.0).
-The AXI4-Lite target is intentionally unconnected: the chip currently returns
-no UART responses. Native tests exercise the chain with a simulation-only target.
+UART read commands return GPIO register values; writes configure per-pin
+direction and output data. Pins default to inputs after reset.
 
 - [Project documentation](docs/info.md)
 - [Release provenance and license](third_party/fpga-utilities/README.md)

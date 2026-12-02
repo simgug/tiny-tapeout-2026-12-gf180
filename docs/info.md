@@ -5,7 +5,7 @@ This GlobalFoundries 180 nm Tiny Tapeout project (`gf180mcuD`) connects:
 ```text
 UART_RX -> AXI4S_TO_AXI4L -> UART_TX
                   |
-             AXI4-Lite master (not connected yet)
+             AXI4L_GPIO -> uio[7:0]
 ```
 
 UART RX converts serial bytes into an 8-bit ready/valid stream. The released
@@ -13,24 +13,38 @@ bridge assembles command words and issues 32-bit AXI4-Lite transactions. Read
 results are serialized back into bytes and sent through UART TX. This replaces
 the previous byte echo behavior.
 
-### Current integration status
+### GPIO target
 
-The Tiny Tapeout top instantiates the reusable `UART_AXI4L` chain and leaves
-all AXI4-Lite master outputs `open`. `AWREADY`, `WREADY`, `ARREADY`, `BVALID`,
-and `RVALID` are tied low; `BRESP`, `RRESP`, and `RDATA` are tied to zero.
-No register bank, dummy slave, or synthetic read response is present in hardware.
+The Tiny Tapeout top connects `UART_AXI4L` to the released `AXI4L_GPIO` block,
+configured for eight bidirectional pins on `uio[7:0]`. UART read commands now
+return real GPIO register data. There is no simulation-only target in the
+chip hierarchy.
 
-Consequently, writes and reads cannot complete on the chip and UART TX remains
-idle high. A read waits indefinitely for its target; subsequent commands can
-fill the input buffering. Reset is required to discard stalled work. The
-UART has no external flow-control signal, so additional traffic can be lost
-once buffering and the pending RX byte are occupied.
+The GPIO's `GPIO_E` polarity is 1=input, while Tiny Tapeout's `uio_oe` polarity
+is 1=output, so the wrapper explicitly inverts it. All pins are inputs after
+reset. `uio_out` carries the output register; a pin drives that value only when
+its corresponding `uio_oe` bit is one. Two sampling registers precede the
+GPIO block's own input register. Allow at least three clocks for a stable
+external level to be captured. These stages are not a debouncer or proof of
+physical CDC signoff.
 
-Synthesis may remove unused or unreachable bridge logic while the AXI4-Lite
-side is disconnected. This is an integration stub, not a functional UART
-register-access peripheral or a fabrication-ready bridge. The native tests
-also instantiate `UART_AXI4L` with a simulation-only AXI4-Lite slave to verify
-the complete command/response path. That slave is not in the chip top.
+The released GPIO RTL has 12-bit address ports. The wrapper connects the low
+12 master address bits, so the 4 KiB register window aliases every 4 KiB; no
+upper-address decoder is present. The GPIO has no `WSTRB` or protection inputs:
+the bridge always performs full-word writes, and these unused master outputs
+are left open.
+
+| Byte offset | Register | Access | Reset / meaning |
+| --- | --- | --- | --- |
+| `0x00` | WIDTH | Read-only | 8 |
+| `0x04` | MODE | Read/write | `0xFF`; 1=input, 0=output for each bit |
+| `0x08` | OUTPUT | Read/write | 0; low eight data bits retained |
+| `0x0C` | INPUT | Read-only | Sampled pin levels, zero-extended to 32 bits |
+
+Unmapped or misaligned offsets read as zero; writes to them and to read-only
+registers have no effect. Responses are `OKAY`. This map and polarity follow
+the actual released VHDL and bundled tests; the release's GPIO README describes
+a different interface and must not be used as the register-map reference.
 
 ### UART and buffering
 
@@ -55,7 +69,8 @@ integration overrides them to 32 MHz.
 
 `rst_n` is synchronous and active low. Hold it low across a rising `clk` edge
 to discard partial UART frames, partial commands, pending AXI transactions,
-and buffered stream data. Internally it becomes active-high `RST`. TX counters
+and buffered stream data. It also clears GPIO output data and restores input
+mode on all pins. Internally it becomes active-high `RST` for the bridge/UART. TX counters
 are explicitly reset for deterministic ASIC startup. Reset must be applied
 before use; declaration initializers are not a hardware reset.
 
@@ -63,7 +78,7 @@ The receiver uses two synchronization registers and samples near bit centers.
 It rejects short start pulses and samples but does not validate the stop bit.
 There is no parity, framing-error, break, or overflow indication.
 
-### Command protocol when an AXI4-Lite target is attached
+### Command protocol
 
 All 32-bit protocol fields are sent most-significant **byte** first, even
 though UART sends bits within each byte least-significant bit first.
@@ -74,11 +89,9 @@ though UART sends bits within each byte least-significant bit first.
 | Read | Four-byte command/address with bit 31 clear | Four-byte read data, most-significant byte first |
 
 Bit 31 is removed from the AXI address; bits 30:0 form the byte address.
-Writes use all four byte strobes. For example, `80 00 01 20 89 AB CD EF`
-requests writing `0x89ABCDEF` to byte address `0x120`. `00 00 01 20`
-requests reading that address. With a responding target, the example read
-would return `89 AB CD EF`; with the current unconnected target, it returns
-nothing.
+Writes use all four byte strobes. For example, `80 00 00 08 00 00 00 A5`
+sets OUTPUT to `0xA5`. A subsequent `00 00 00 08` reads OUTPUT and returns
+`00 00 00 A5`.
 
 The released protocol does not report `BRESP` or `RRESP` to the serial host.
 A later read can overtake a stalled write: the independent read/write masters
@@ -92,20 +105,20 @@ proof that the AXI write has completed.
 | `clk` | 32 MHz system clock |
 | `rst_n` | Active-low synchronous reset |
 | `ui_in[0]` | UART RX; keep high when idle |
-| `uo_out[0]` | UART TX; idle high with the AXI4-Lite target disconnected |
+| `uo_out[0]` | UART TX; GPIO read responses, idle high between frames |
 | `uo_out[7:1]` | Driven low |
-| `uio_out`, `uio_oe` | Driven low; bidirectional pins remain inputs |
-| `ui_in[7:1]`, `uio_in` | Unused |
+| `uio[7:0]` | GPIO0 through GPIO7; individually programmable direction |
+| `ui_in[7:1]` | Unused |
 | `ena` | Advisory; the design runs continuously while clocked |
 
-The bridge and its FIFO, upsizer, downsizer, decoder, and AXI read/write
-masters come from the `AXI4S_to_AXI4L.zip` asset of
+The bridge, its dependencies, and GPIO come from `AXI4S_to_AXI4L.zip` and
+`AXI4L_GPIO.zip` in
 [simgug/fpga-utilities v0.3.0](https://github.com/simgug/fpga-utilities/releases/tag/v0.3.0).
-The seven released HDL units are unmodified apart from line endings. Their
+All eight released HDL units are unmodified apart from line endings. Their
 license and verified archive/source hashes are in `third_party/fpga-utilities`.
 
 `info.yaml` lists `src/uart.vhdl`, containing the UART cores, released bridge
-hierarchy, reusable `UART_AXI4L` integration, and final Tiny Tapeout top in
+hierarchy, GPIO, reusable `UART_AXI4L` integration, and final Tiny Tapeout top in
 dependency order. A single `.vhdl` file is needed by the current template's
 per-file GHDL conversion; `.vhd` does not trigger conversion. Generated Verilog
 under `src/generated/` is ignored build output.
@@ -113,7 +126,7 @@ under `src/generated/` is ignored build output.
 The standalone test action runs GHDL. The GDS action converts VHDL and hardens
 the Tiny Tapeout top; gate-level tests use Icarus and the GF180 cell models.
 Passing RTL or pin-level tests does not establish physical timing, tile fit,
-or preservation of disconnected logic. See the official
+or physical CDC qualification. See the official
 [top-level interface requirements](https://tinytapeout.com/hdl/important/),
 [VHDL guidance](https://tinytapeout.com/faq/#can-i-use-a-different-hdl-instead-of-verilog),
 and [testing guide](https://tinytapeout.com/hdl/testing/).
@@ -129,24 +142,41 @@ make -B SIM=ghdl
 python -m cocotb_tools.check_results results.xml
 ```
 
-The 12 native tests cover standalone UART framing and backpressure, chip pin
-behavior with the AXI4-Lite bus disconnected, and the complete UART/bridge/UART
-path with a simulation-only target. The target stalls the AXI address/data
-channels independently and delays responses. A write followed by 64 reads
-checks exact addresses, data, full strobes, and all 256 returned byte values.
-Additional tests verify no write acknowledgment and reset of a partial command.
-Results and waveforms are `results.xml` and `tb.vcd`; see `test/README.md`.
+The 13 native tests cover UART framing/backpressure, the connected GPIO chip
+through its real UART pins, and the reusable bridge with a simulation-only
+AXI4-Lite target for controlled stalls. GPIO checks include register readback,
+write truncation, read-only/unmapped addresses, the 4 KiB alias, mixed directions,
+all eight output-enable/data mappings, input sampling, and reset release of
+driven pins. The separate model target checks an independently stalled write
+and 64 reads returning all 256 byte values. Results and waveforms are
+`results.xml` and `tb.vcd`; see `test/README.md`.
 
-For hardware, select the project, provide 32 MHz, keep RX high, and apply reset.
-Use a 2 Mbaud 8N1 serial host with no flow control. The current top must remain
-silent after commands because no AXI4-Lite target is attached. Functional
-register reads and writes require connecting a target in the RTL first.
+### Hardware commands
+
+Select the project, provide 32 MHz, keep RX high, and apply reset. Use a
+2 Mbaud 8N1 serial host with no flow control. Send one read command and receive
+its four response bytes before issuing the next read, to avoid filling the
+finite FIFOs. Writes produce no UART acknowledgment.
+
+| Action | Send (hex bytes) | Receive |
+| --- | --- | --- |
+| Read WIDTH | `00 00 00 00` | `00 00 00 08` |
+| Preload output to `0xA5` | `80 00 00 08 00 00 00 A5` | Nothing |
+| Select all pins as outputs | `80 00 00 04 00 00 00 00` | Nothing |
+| Read OUTPUT | `00 00 00 08` | `00 00 00 A5` |
+| Release all pins to input mode | `80 00 00 04 00 00 00 FF` | Nothing |
+| Read sampled inputs | `00 00 00 0C` | `00 00 00 xx` |
+
+Preload OUTPUT while pins are inputs, then select the desired output directions.
+To drive only GPIO0, write MODE=`0xFE`; to restore it as an input, write
+MODE=`0xFF`. Avoid having external hardware drive a pin configured as an output.
 
 ## External hardware
 
 RTL simulation needs no external hardware. A fabricated, completed project
-would need a suitable Tiny Tapeout board, 32 MHz clock, and a logic-level UART
+needs a suitable Tiny Tapeout board, 32 MHz clock, and a logic-level UART
 host capable of 2 Mbaud. Connect host TX to project RX, project TX to host RX,
 and share ground. Match logic levels to the specific board; use level shifting
 if needed. Do not connect RS-232 voltages directly. An oscilloscope or logic
-analyzer can check 500 ns bit periods and the currently idle TX signal.
+analyzer can check 500 ns bit periods and UART read responses. Connect test inputs or loads to `uio[7:0]` as needed,
+respecting the selected directions and the board's electrical limits.

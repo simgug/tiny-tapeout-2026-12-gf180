@@ -44,3 +44,7 @@ tb.axi_awaddr[31:0]
 tb.axi_wdata[31:0]
 tb.axi_araddr[31:0]
 tb.axi_rdata[31:0]
+@22
+tb.uio_in[7:0]
+tb.user_project.gpio_input_sync[7:0]
+tb.user_project.gpio_input_enable[7:0]

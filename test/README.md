@@ -72,11 +72,10 @@ echoed bytes, and the pin interface/reset behavior. Seven independent-core
 tests are skipped because those extra core instances are absent from the
 hardened design. The gate-level waveform is `tb.fst`.
 
-The GitHub Actions are unchanged. The GDS action provisions GHDL for VHDL
-conversion and its gate-level action supplies the netlist/PDK. The separate
-standalone test action installs only Icarus, so it still needs GHDL provisioned
-to execute the native VHDL suite. A local converted-Verilog test is not a
-substitute for a hardened-netlist test.
+The standalone test action installs GHDL, runs the native VHDL suite with
+`SIM=ghdl`, and uploads `results.xml` and `tb.vcd`. The GDS action provisions
+GHDL for conversion and its gate-level action supplies the netlist/PDK. A local
+converted-Verilog test is not a substitute for a hardened-netlist test.
 
 See the [Tiny Tapeout test guide](https://tinytapeout.com/hdl/testing/) and
 [project documentation](../docs/info.md) for integration details.

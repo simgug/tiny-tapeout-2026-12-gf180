@@ -64,9 +64,8 @@ GHDL resolve direct entity instantiations and apply the 32 MHz / 2 Mbaud
 generic values during its per-file conversion. The flow generates Verilog
 under `src/generated/`; those files are build artifacts and are ignored by Git.
 
-The existing GitHub Actions are unchanged. The GDS action already installs
-GHDL and converts this VHDL source. The separate template test action installs
-Icarus only; native VHDL tests still need GHDL provisioned in that environment.
+The GDS action installs GHDL and converts this VHDL source. The standalone
+test action also installs GHDL and runs the native VHDL suite with `SIM=ghdl`.
 Gate-level tests use Icarus, the hardened netlist, and GF180 standard-cell
 models. RTL or converted-Verilog simulation does not establish physical timing,
 tile fit, or fabrication readiness.

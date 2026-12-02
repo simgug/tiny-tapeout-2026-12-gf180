@@ -207,6 +207,8 @@ begin
             if (RST = '1') then
                 STATE   <= IDLE;
                 DATA    <= (others => '1');
+                TC      <= 0;
+                BC      <= 0;
             else
                 if (STATE = IDLE) then
                     if (S_AXIS_TVALID = '1') then                               -- If AXI4-Stream handshake occurrs

@@ -25,7 +25,8 @@ entities default to 100 MHz, while the echo top overrides them to 32 MHz.
 
 `rst_n` is synchronous and active low at the Tiny Tapeout interface. Hold it
 low across a rising `clk` edge to clear reception, discard a pending byte, and
-abort transmission. Internally it is inverted into the cores' active-high `RST`. TX returns
+abort transmission. Internally it is inverted into the cores' active-high `RST`.
+The TX tick and bit counters are explicitly reset for deterministic ASIC startup. TX returns
 high after reset. Reset must be applied before use; declaration initializers
 are not a substitute for a hardware reset.
 

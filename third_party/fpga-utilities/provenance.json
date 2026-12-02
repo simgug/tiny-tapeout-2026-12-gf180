@@ -1,0 +1,16 @@
+{
+  "repository": "simgug/fpga-utilities",
+  "tag": "v0.3.0",
+  "asset": "AXI4S_to_AXI4L.zip",
+  "url": "https://github.com/simgug/fpga-utilities/releases/download/v0.3.0/AXI4S_to_AXI4L.zip",
+  "sha256": "2daf3d531626508acb92bc8c406c292dba8890dfa2ac448f631b3dae7e648e5f",
+  "sources": {
+    "hdl/AXI4S_FIFO.vhd": "974e710f2d2e8a994585e579e3f8ef4aedf51cd61cfb8126689d5618d1901c41",
+    "hdl/AXI4S_UPSIZER.vhd": "bc6d8c4c5040a0d020d7563d8608116f4616b3ec7224c5554446c3600f61f36a",
+    "hdl/AXI4S_DOWNSIZER.vhd": "2ad8837e1e33a5c9eb21bf40428c8f2a3248632410d204672971fb415070a38c",
+    "hdl/AXI4S_DECODE.vhd": "8cd3cf36624e33bf8ec8c8843b62ef742b54219d6ed720735e25686bb8bdec84",
+    "hdl/AXI4L_WRITE.vhd": "bb5431b49211851194e745970f2209337f2c733f7ff0c3c2084c017a10a1b4f5",
+    "hdl/AXI4L_READ.vhd": "f76b4a438e54767eec2a42849051dc218577e0786a1e401722798702e0989c59",
+    "hdl/AXI4S_TO_AXI4L.vhd": "b99a76fb60459ca83fbdf4a15c69ab2dd3b8ddae5c71015e2780481e83df379d"
+  }
+}

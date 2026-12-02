@@ -23,6 +23,27 @@ architecture sim of tb is
     signal rx_data : std_logic_vector(7 downto 0);
     signal rx_valid : std_logic;
     signal rx_ready : std_logic := '1';
+    signal bridge_rx : std_logic := '1';
+    signal bridge_tx : std_logic;
+    signal axi_awaddr : STD_LOGIC_VECTOR(31 downto 0) := (others => '0');
+    signal axi_awvalid : STD_LOGIC := '0';
+    signal axi_awready : STD_LOGIC := '0';
+    signal axi_awprot : STD_LOGIC_VECTOR(2 downto 0) := (others => '0');
+    signal axi_wdata : STD_LOGIC_VECTOR(31 downto 0) := (others => '0');
+    signal axi_wstrb : STD_LOGIC_VECTOR(3 downto 0) := (others => '0');
+    signal axi_wvalid : STD_LOGIC := '0';
+    signal axi_wready : STD_LOGIC := '0';
+    signal axi_bresp : STD_LOGIC_VECTOR(1 downto 0) := (others => '0');
+    signal axi_bvalid : STD_LOGIC := '0';
+    signal axi_bready : STD_LOGIC := '0';
+    signal axi_araddr : STD_LOGIC_VECTOR(31 downto 0) := (others => '0');
+    signal axi_arvalid : STD_LOGIC := '0';
+    signal axi_arready : STD_LOGIC := '0';
+    signal axi_arprot : STD_LOGIC_VECTOR(2 downto 0) := (others => '0');
+    signal axi_rdata : STD_LOGIC_VECTOR(31 downto 0) := (others => '0');
+    signal axi_rresp : STD_LOGIC_VECTOR(1 downto 0) := (others => '0');
+    signal axi_rvalid : STD_LOGIC := '0';
+    signal axi_rready : STD_LOGIC := '0';
 begin
     ui_in <= unused_ui & uart_rx;
     rst_n <= not rst;
@@ -50,5 +71,31 @@ begin
             CLK => clk, RST => rst, UART_RX => rx_serial,
             M_AXIS_TDATA => rx_data, M_AXIS_TVALID => rx_valid,
             M_AXIS_TREADY => rx_ready
+        );
+
+    -- Same chain as production, with an AXI4-Lite target supplied only by cocotb.
+    bridge_project : entity work.UART_AXI4L
+        generic map (UART_CLK_HZ => 2_000_000, SYS_CLK_HZ => 32_000_000)
+        port map (
+            CLK => clk, RST => rst, UART_RX => bridge_rx, UART_TX => bridge_tx,
+            AXI_AWADDR => axi_awaddr,
+            AXI_AWVALID => axi_awvalid,
+            AXI_AWREADY => axi_awready,
+            AXI_AWPROT => axi_awprot,
+            AXI_WDATA => axi_wdata,
+            AXI_WSTRB => axi_wstrb,
+            AXI_WVALID => axi_wvalid,
+            AXI_WREADY => axi_wready,
+            AXI_BRESP => axi_bresp,
+            AXI_BVALID => axi_bvalid,
+            AXI_BREADY => axi_bready,
+            AXI_ARADDR => axi_araddr,
+            AXI_ARVALID => axi_arvalid,
+            AXI_ARREADY => axi_arready,
+            AXI_ARPROT => axi_arprot,
+            AXI_RDATA => axi_rdata,
+            AXI_RRESP => axi_rresp,
+            AXI_RVALID => axi_rvalid,
+            AXI_RREADY => axi_rready
         );
 end architecture;

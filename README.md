@@ -1,8 +1,14 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Tiny Tapeout GF180 UART
+# Tiny Tapeout GF180 UART to AXI4-Lite
 
-- [Read the documentation for project](docs/info.md)
+`UART_RX -> AXI4S_TO_AXI4L -> UART_TX`, using the bridge from
+[simgug/fpga-utilities v0.3.0](https://github.com/simgug/fpga-utilities/releases/tag/v0.3.0).
+The AXI4-Lite target is intentionally unconnected: the chip currently returns
+no UART responses. Native tests exercise the chain with a simulation-only target.
+
+- [Project documentation](docs/info.md)
+- [Release provenance and license](third_party/fpga-utilities/README.md)
 
 ## What is Tiny Tapeout?
 
@@ -12,7 +18,7 @@ To learn more and get started, visit https://tinytapeout.com.
 
 ## VHDL project sources
 
-1. Keep the RX, TX, and Tiny Tapeout top together in `src/uart.vhdl`. The `.vhdl` extension and complete hierarchy are required by the template conversion flow.
+1. Keep the UART cores, released bridge hierarchy, integration, and Tiny Tapeout top together in `src/uart.vhdl`. The `.vhdl` extension and complete hierarchy are required by the template conversion flow.
 2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
 3. Edit [docs/info.md](docs/info.md) and add a description of your project.
 4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.

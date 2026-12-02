@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2024 Tiny Tapeout
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise the VHDL echo top and its independent UART cores."""
+"""Check UART cores, the released bridge chain, and the unconnected chip top."""
 
 import os
 
@@ -23,6 +23,10 @@ async def reset(dut):
     dut.unused_ui.value = 0
     dut.uio_in.value = 0
     if not PIN_ONLY:
+        dut.bridge_rx.value = 1
+        for name in ['axi_awready', 'axi_wready', 'axi_bvalid', 'axi_bresp',
+                     'axi_arready', 'axi_rvalid', 'axi_rdata', 'axi_rresp']:
+            getattr(dut, name).value = 0
         dut.rx_serial.value = 1
         dut.rx_ready.value = 1
         dut.tx_valid.value = 0
@@ -46,8 +50,8 @@ async def send_frame(line, value, stop=1):
     line.value = 1
 
 
-async def check_frame(line, value):
-    await with_timeout(FallingEdge(line), 12, "us")
+async def check_frame(line, value, timeout_us=12):
+    await with_timeout(FallingEdge(line), timeout_us, "us")
     # Check every system-clock interval, including start and stop bit widths.
     await Timer(CLOCK_PS // 4, unit="ps")
     for bit, expected in enumerate([0, *((value >> bit) & 1 for bit in range(8)), 1]):
@@ -59,9 +63,9 @@ async def check_frame(line, value):
             await Timer(CLOCK_PS, unit="ps")
 
 
-async def check_frames(line, values):
+async def check_frames(line, values, timeout_us=12):
     for value in values:
-        await check_frame(line, value)
+        await check_frame(line, value, timeout_us=timeout_us)
 
 
 async def queue_tx(dut, value):
@@ -95,6 +99,7 @@ async def assert_idle(dut, cycles=12 * CLOCKS_PER_BIT):
         assert int(dut.uio_out.value) == 0
         assert int(dut.uio_oe.value) == 0
         if not PIN_ONLY:
+            assert int(dut.bridge_tx.value) == 1
             assert int(dut.tx_serial.value) == 1
             assert int(dut.rx_valid.value) == 0
     await FallingEdge(dut.clk)
@@ -134,25 +139,23 @@ async def rx_all_bytes_back_to_back(dut):
 
 
 @cocotb.test()
-async def echo_all_bytes(dut):
+async def unconnected_axi_has_no_serial_response(dut):
     await setup(dut)
-    monitor = cocotb.start_soon(check_frames(dut.uart_tx, range(256)))
-    await Timer(5_000, unit="ps")
-    for value in range(256):
+    # A stalled write followed by a read must not fabricate any UART response.
+    command = bytes.fromhex("80000120 89abcdef 00000240")
+    monitor = cocotb.start_soon(assert_idle(dut, cycles=(len(command) * 11 + 12) * CLOCKS_PER_BIT))
+    for value in command:
         await send_frame(dut.uart_rx, value)
-        # No FIFO or external flow control: allow one idle bit between frames.
         await Timer(BIT_PS, unit="ps")
     await monitor
-    await assert_idle(dut)
 
 
 @cocotb.test(skip=PIN_ONLY)
-async def simultaneous_rx_tx_and_echo_burst(dut):
+async def simultaneous_rx_tx(dut):
     await setup(dut)
     values = [0x00, 0xFF, 0x55, 0xAA]
     tx_monitor = cocotb.start_soon(check_frames(dut.tx_serial, values))
     rx_monitor = cocotb.start_soon(check_rx(dut, values[::-1]))
-    echo_monitor = cocotb.start_soon(check_frames(dut.uart_tx, values))
 
     async def drive_tx():
         for value in values:
@@ -165,9 +168,8 @@ async def simultaneous_rx_tx_and_echo_burst(dut):
     drivers = [
         cocotb.start_soon(drive_tx()),
         cocotb.start_soon(drive_serial(dut.rx_serial, values[::-1])),
-        cocotb.start_soon(drive_serial(dut.uart_rx, values)),
     ]
-    for task in drivers + [tx_monitor, rx_monitor, echo_monitor]:
+    for task in drivers + [tx_monitor, rx_monitor]:
         await task
     await assert_idle(dut)
 
@@ -252,11 +254,9 @@ async def reset_during_activity(dut):
     await assert_idle(dut)
     tx_monitor = cocotb.start_soon(check_frame(dut.tx_serial, 0x81))
     rx_monitor = cocotb.start_soon(check_rx(dut, [0x18]))
-    echo_monitor = cocotb.start_soon(check_frame(dut.uart_tx, 0x42))
     await queue_tx(dut, 0x81)
     await send_frame(dut.rx_serial, 0x18)
-    await send_frame(dut.uart_rx, 0x42)
-    for monitor in [tx_monitor, rx_monitor, echo_monitor]:
+    for monitor in [tx_monitor, rx_monitor]:
         await monitor
     await assert_idle(dut)
 
@@ -275,20 +275,121 @@ async def pin_interface_and_reset(dut):
     dut.uart_rx.value = 1
     await assert_idle(dut)
 
-    # Reset a partial received frame before it can produce an echo.
-    dut.uart_rx.value = 0
-    await Timer(3 * BIT_PS, unit="ps")
+    # Reset discards a partial command and a subsequent stalled read.
+    for value in [0x00, 0x00]:
+        await send_frame(dut.uart_rx, value)
+    await reset(dut)
+    for value in bytes.fromhex("00000120"):
+        await send_frame(dut.uart_rx, value)
+    await assert_idle(dut)
     await reset(dut)
     await assert_idle(dut)
 
-    # Reset while the echoed zero byte is being transmitted.
-    await send_frame(dut.uart_rx, 0x00)
-    await Timer(BIT_PS, unit="ps")
-    assert int(dut.uart_tx.value) == 0
-    await reset(dut)
+
+async def axi_write_slave(dut, memory, completed):
+    address = data = None
+    cycle = 0
+    while address is None or data is None:
+        await FallingEdge(dut.clk)
+        cycle += 1
+        dut.axi_awready.value = int(address is None and cycle % 3 == 0)
+        dut.axi_wready.value = int(data is None and cycle % 4 == 0)
+        await RisingEdge(dut.clk)
+        if int(dut.axi_awvalid.value) and int(dut.axi_awready.value):
+            address = int(dut.axi_awaddr.value)
+            assert int(dut.axi_awprot.value) == 0
+        if int(dut.axi_wvalid.value) and int(dut.axi_wready.value):
+            data = int(dut.axi_wdata.value)
+            assert int(dut.axi_wstrb.value) == 0xF
+    await FallingEdge(dut.clk)
+    dut.axi_awready.value = 0
+    dut.axi_wready.value = 0
+    await ClockCycles(dut.clk, 3)
+    await FallingEdge(dut.clk)
+    dut.axi_bvalid.value = 1
+    while True:
+        await RisingEdge(dut.clk)
+        if int(dut.axi_bready.value):
+            break
+    memory[address] = data
+    completed.append((address, data))
+    await FallingEdge(dut.clk)
+    dut.axi_bvalid.value = 0
+
+
+async def axi_read_slave(dut, memory, addresses):
+    for index, expected in enumerate(addresses):
+        cycle = 0
+        while True:
+            await FallingEdge(dut.clk)
+            cycle += 1
+            dut.axi_arready.value = int(cycle % 3 == 0)
+            await RisingEdge(dut.clk)
+            if int(dut.axi_arvalid.value) and int(dut.axi_arready.value):
+                address = int(dut.axi_araddr.value)
+                assert address == expected
+                assert int(dut.axi_arprot.value) == 0
+                break
+        await FallingEdge(dut.clk)
+        dut.axi_arready.value = 0
+        await ClockCycles(dut.clk, 3 + index % 4)
+        await FallingEdge(dut.clk)
+        dut.axi_rdata.value = memory[address]
+        # The released byte protocol forwards data and does not encode RRESP.
+        dut.axi_rresp.value = 2 if index == len(addresses) - 1 else 0
+        dut.axi_rvalid.value = 1
+        while True:
+            await RisingEdge(dut.clk)
+            if int(dut.axi_rready.value):
+                break
+        await FallingEdge(dut.clk)
+        dut.axi_rvalid.value = 0
+
+
+@cocotb.test(skip=PIN_ONLY, timeout_time=5000, timeout_unit="us")
+async def uart_bridge_commands_and_read_serialization(dut):
+    await setup(dut)
+    base = 0x120
+    addresses = [base + index * 4 for index in range(64)]
+    memory = {
+        address: int.from_bytes(bytes(range(index * 4, index * 4 + 4)), "big")
+        for index, address in enumerate(addresses)
+    }
+    memory[base] = 0xDEADBEEF
+    completed = []
+    writer = cocotb.start_soon(axi_write_slave(dut, memory, completed))
+    no_ack = cocotb.start_soon(assert_idle(dut, cycles=8 * 10 * CLOCKS_PER_BIT + 64))
+    command = (0x80000000 | base).to_bytes(4, "big") + (0x00010203).to_bytes(4, "big")
+    for value in command:
+        await send_frame(dut.bridge_rx, value)
+    await with_timeout(writer, 100, "us")
+    await no_ack
+    assert completed == [(base, 0x00010203)]
+
+    reader = cocotb.start_soon(axi_read_slave(dut, memory, addresses))
+    returned = cocotb.start_soon(check_frames(dut.bridge_tx, range(256), timeout_us=50))
+    for address in addresses:
+        for value in address.to_bytes(4, "big"):
+            await send_frame(dut.bridge_rx, value)
+    await returned
+    await reader
     await assert_idle(dut)
 
-    monitor = cocotb.start_soon(check_frame(dut.uart_tx, 0xA5))
-    await send_frame(dut.uart_rx, 0xA5)
-    await monitor
+
+@cocotb.test(skip=PIN_ONLY, timeout_time=200, timeout_unit="us")
+async def bridge_reset_flushes_partial_command(dut):
+    await setup(dut)
+    for value in [0x80, 0x12, 0x34]:
+        await send_frame(dut.bridge_rx, value)
+    await reset(dut)
+    assert int(dut.axi_awvalid.value) == 0
+    assert int(dut.axi_wvalid.value) == 0
+    assert int(dut.axi_arvalid.value) == 0
+    memory = {0x240: 0x13579BDF}
+    reader = cocotb.start_soon(axi_read_slave(dut, memory, [0x240]))
+    returned = cocotb.start_soon(check_frames(dut.bridge_tx, bytes.fromhex("13579bdf"), timeout_us=50))
+    for value in (0x240).to_bytes(4, "big"):
+        await send_frame(dut.bridge_rx, value)
+    await returned
+    await reader
     await assert_idle(dut)

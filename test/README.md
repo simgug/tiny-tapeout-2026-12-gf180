@@ -1,7 +1,8 @@
 # UART testbench
 
-The native VHDL harness (`tb.vhd`) instantiates the Tiny Tapeout top and separate RX/TX
-cores. All instances use a 32 MHz clock and 2 Mbaud, with 16 clocks per UART
+The native VHDL harness (`tb.vhd`) instantiates the Tiny Tapeout top, separate
+RX/TX cores, and the reusable `UART_AXI4L` chain with an AXI4-Lite target driven
+only by cocotb. All instances use a 32 MHz clock and 2 Mbaud, with 16 clocks per UART
 bit. `test.py` drives the public serial and streaming ports; it does not depend
 on internal state names.
 
@@ -25,7 +26,7 @@ and put GHDL on `PATH`. If GHDL cannot load `cocotbvpi_ghdl.dll`, also add the
 GHDL `lib` directory and the Python environment's `cocotb/libs` directory to
 `PATH`. See [cocotb's GHDL notes](https://docs.cocotb.org/en/stable/simulator_support.html#ghdl).
 
-The design source is `src/uart.vhdl`: all three entities are kept together so
+The design source is `src/uart.vhdl`: the complete dependency hierarchy is kept together so
 the Tiny Tapeout GDS action can convert the complete hierarchy in one GHDL
 invocation. Do not split it into separately converted files or rename it to
 `.vhd`; neither works with the current conversion path.
@@ -33,11 +34,15 @@ invocation. Do not split it into separately converted files or rename it to
 ## Coverage
 
 - Reset and idle levels, Tiny Tapeout pin mapping, unused outputs, and reset
-  recovery during reception and echo transmission.
+  recovery during partial commands and stalled reads.
 - All 256 TX bytes, checking start/data/stop levels every system-clock interval.
 - All 256 RX bytes as consecutive frames, with serial edges offset from `CLK`.
-- All 256 bytes echoed through the project top, with an extra idle bit between frames.
-- Concurrent RX/TX and a four-byte back-to-back echo burst.
+- No fabricated UART response from the chip top's unconnected AXI4-Lite port.
+- Concurrent standalone RX/TX.
+- Complete UART RX -> released bridge -> UART TX transactions against a
+  simulation-only AXI4-Lite target, including an independently stalled write,
+  64 reads returning all 256 byte values, full strobes, and delayed responses.
+- No write acknowledgment; reset discards a partial command before the next read.
 - Stable RX data under backpressure, loss of a subsequent frame while blocked,
   and reception after releasing backpressure.
 - TX data/valid held while busy, accepted once when ready.
@@ -67,10 +72,11 @@ python -m cocotb_tools.check_results results.xml
 
 Run from the repository root and set `PDK_ROOT` to the directory containing
 `gf180mcuD`. `GATES=yes` selects the template's Icarus/GF180 flow and `tb.v`;
-it does not require GHDL. The three pin-level tests check reset/idle, all 256
-echoed bytes, and the pin interface/reset behavior. Seven independent-core
-tests are skipped because those extra core instances are absent from the
-hardened design. The gate-level waveform is `tb.fst`.
+it does not require GHDL. The three pin-level tests check reset/idle, absence of responses with the
+AXI4-Lite target disconnected, and pin/reset behavior. Nine standalone-core
+and simulation-target tests are skipped because those extra instances are
+absent from the hardened design. These pin tests cannot qualify bridge logic
+that synthesis removes when the target is unconnected. The gate-level waveform is `tb.fst`.
 
 The standalone test action installs GHDL, runs the native VHDL suite with
 `SIM=ghdl`, and uploads `results.xml` and `tb.vcd`. The GDS action provisions

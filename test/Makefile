@@ -1,4 +1,12 @@
 # Native VHDL RTL tests, or the template's GF180 gate-level simulation.
+ifeq ($(MAKECMDGOALS),clean)
+# The GL action cleans before setting GATES=yes, and does not install GHDL.
+PYTHON ?= python
+.PHONY: clean
+clean:
+	$(PYTHON) -c "from pathlib import Path; import shutil; shutil.rmtree('sim_build', ignore_errors=True); [Path(p).unlink(missing_ok=True) for p in ('results.xml', 'tb.vcd', 'tb.fst')]"
+else
+
 SRC_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../src)
 PROJECT_SOURCES = uart.vhdl
 export GATES
@@ -27,3 +35,4 @@ endif
 TOPLEVEL = tb
 COCOTB_TEST_MODULES = test
 include $(shell cocotb-config --makefiles)/Makefile.sim
+endif

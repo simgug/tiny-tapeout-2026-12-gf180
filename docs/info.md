@@ -20,6 +20,9 @@ configured for eight bidirectional pins on `uio[7:0]`. UART read commands now
 return real GPIO register data. There is no simulation-only target in the
 chip hierarchy.
 
+The design requests **1x2 tiles**. A 1x1 hardening attempt occupied nearly all
+available placement area and failed when timing/slew repair needed more cells.
+
 The GPIO's `GPIO_E` polarity is 1=input, while Tiny Tapeout's `uio_oe` polarity
 is 1=output, so the wrapper explicitly inverts it. All pins are inputs after
 reset. `uio_out` carries the output register; a pin drives that value only when

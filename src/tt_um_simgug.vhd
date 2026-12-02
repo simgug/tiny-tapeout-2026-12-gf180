@@ -14,7 +14,7 @@ entity tt_um_simgug is
 
         -- UART
         UART_RX         : in  STD_LOGIC := '0';
-        UART_TX         : out STD_LOGIC := '0';
+        UART_TX         : out STD_LOGIC := '0'
     );
 end tt_um_simgug;
 

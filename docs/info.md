@@ -1,20 +1,104 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-Explain how your project works
+This project implements a minimal UART echo device for the GlobalFoundries
+180 nm Tiny Tapeout shuttle (`gf180mcuD`). The receiver converts each serial
+byte into an 8-bit ready/valid transfer, connected directly to the transmitter.
+The transmitter sends the same byte back on `UART_TX`.
+
+The default configuration is:
+
+| Parameter | Value |
+| --- | --- |
+| System clock | 32 MHz (31.25 ns period) |
+| Baud rate | 2,000,000 baud |
+| System clocks per bit | 16 |
+| Bit duration | 500 ns |
+| Frame | 8N1: one start bit, eight data bits, no parity, one stop bit |
+| Bit order | Least significant bit first |
+| Idle level | High |
+| Frame duration | 5 us |
+
+`SYS_CLK_HZ` and `UART_CLK_HZ` are elaboration-time generics, not runtime
+registers. The system clock must be an integer multiple of the baud rate;
+the cores recommend at least 16 system clocks per bit. The standalone RX/TX
+entities default to 100 MHz, while the echo top overrides them to 32 MHz.
+
+`RST` is synchronous and active high. Assert it across a rising `CLK` edge to
+clear reception, discard a pending byte, and abort transmission. TX returns
+high after reset. Reset must be applied before use; declaration initializers
+are not a substitute for a hardware reset.
+
+The receiver synchronizes the input through two registers, accepts a start
+pulse after approximately half a bit, and samples data near the center of
+each bit. It samples the stop bit but does not check its level. There is no
+parity, framing-error, break, or overflow indication.
+
+The internal streaming interface transfers a byte when `TVALID` and `TREADY`
+are both high at a rising clock edge. A pending received byte stays valid and
+stable until accepted. While it is pending, the receiver cannot receive another
+frame. There are no FIFOs or external flow-control signals. For reliable echo
+operation, leave at least one additional idle bit between input frames; short
+back-to-back bursts are tested, but unlimited continuous traffic is not a
+supported throughput guarantee.
+
+### Tiny Tapeout integration status
+
+The intended pin labels in `info.yaml` are `ui[0] = UART_RX` and
+`uo[0] = UART_TX`; the other user pins are unused. These are currently metadata
+only: the VHDL top exposes `CLK`, `RST`, `UART_RX`, and `UART_TX`, rather than the
+required Tiny Tapeout `ui_in`, `uo_out`, `uio_in`, `uio_out`, `uio_oe`, `ena`,
+`clk`, and `rst_n` interface. A hardware wrapper must implement the mapping,
+convert active-low `rst_n` to active-high `RST`, and drive unused outputs and
+bidirectional output enables appropriately before hardening or chip use.
+
+The existing GitHub Actions are unchanged. The template test action installs
+Icarus Verilog, whereas these VHDL tests require GHDL. A green local RTL test
+does not establish gate-level functionality, timing closure, tile fit, or
+fabrication readiness. Gate-level testing remains blocked by the missing
+Tiny Tapeout interface and corresponding hardened netlist.
+
+See the official [top-level interface requirements](https://tinytapeout.com/hdl/important/),
+[VHDL guidance](https://tinytapeout.com/faq/#can-i-use-a-different-hdl-instead-of-verilog),
+and [testbench guide](https://tinytapeout.com/hdl/testing/).
 
 ## How to test
 
-Explain how to use your project
+### RTL simulation
+
+Install GHDL, GNU Make, Python, and the dependencies in `test/requirements.txt`.
+From the repository root:
+
+```sh
+python -m pip install -r test/requirements.txt
+cd test
+make -B SIM=ghdl
+python -m cocotb_tools.check_results results.xml
+```
+
+The native VHDL harness instantiates the actual echo top and independent RX/TX
+cores at 32 MHz and 2 Mbaud. The cocotb suite checks all 256 byte values in TX,
+RX, and echo operation; frame levels and bit durations; consecutive RX frames;
+simultaneous RX/TX; a short back-to-back echo burst; ready/valid backpressure;
+short start-pulse rejection; ignored stop-bit validation; and reset recovery.
+It produces `results.xml` and `tb.vcd`. See `test/README.md` for setup and
+waveform viewing.
+
+### Hardware procedure after integration
+
+Select the project, provide a 32 MHz clock, hold the external RX line high,
+and apply reset. Once the Tiny Tapeout wrapper exists, use its active-low
+`rst_n` reset. Configure the serial host for 2 Mbaud, eight data bits, no parity,
+one stop bit, and no flow control. Send known bytes such as `00`, `FF`, `55`,
+and `AA`, leaving at least 500 ns of extra idle time between frames, or send
+one byte and wait for its echo before sending the next. Check that the returned
+bytes match. Serial framing uses idle high and a low start bit.
 
 ## External hardware
 
-List external hardware used in your project (e.g. PMOD, LED display, etc), if any
+RTL simulation needs no external hardware. Testing a fabricated, integrated
+project requires a suitable Tiny Tapeout board, a 32 MHz clock source, and a
+logic-level UART host capable of 2 Mbaud (for example, a microcontroller or
+USB-UART adapter). Connect host TX to project RX, project TX to host RX, and
+share ground. Match logic levels to the specific board's I/O requirements;
+use a level shifter if needed. An oscilloscope or logic analyzer can verify
+500 ns bit periods. Do not connect RS-232 voltage levels directly.

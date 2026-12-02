@@ -2,21 +2,29 @@
 # See https://docs.cocotb.org/en/stable/quickstart.html for more info
 
 # defaults
-SIM ?= icarus
+SIM ?= ghdl
 FST ?= -fst # Use more efficient FST format
-TOPLEVEL_LANG ?= verilog
-SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v
+SRC_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../src)
+PROJECT_SOURCES = UART_RX.vhd UART_TX.vhd tt_um_simgug.vhd
 
 ifneq ($(GATES),yes)
 
 # RTL simulation:
 SIM_BUILD				= sim_build/rtl
-VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+TOPLEVEL_LANG = vhdl
+VHDL_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+VHDL_SOURCES += $(CURDIR)/tb.vhd
+GHDL_ARGS += --std=08
+SIM_ARGS += --vcd=tb.vcd
+
+ifneq ($(SIM),ghdl)
+$(error Current RTL is VHDL; run make SIM=ghdl with GHDL installed)
+endif
 
 else
 
 # Gate level simulation:
+$(error Gate-level tests require a Tiny Tapeout pin wrapper and a matching hardened netlist; current RTL has only CLK/RST/UART_RX/UART_TX ports)
 SIM_BUILD				= sim_build/gl
 COMPILE_ARGS    += -DGL_TEST
 COMPILE_ARGS    += -DFUNCTIONAL
@@ -31,11 +39,6 @@ VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
 endif
 
-# Allow sharing configuration between design and testbench via `include`:
-COMPILE_ARGS 		+= -I$(SRC_DIR)
-
-# Include the testbench sources:
-VERILOG_SOURCES += $(PWD)/tb.v
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:

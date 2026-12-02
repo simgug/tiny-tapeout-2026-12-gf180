@@ -3,6 +3,8 @@
 
 """Exercise the VHDL echo top and its independent UART cores."""
 
+import os
+
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer, with_timeout
@@ -10,16 +12,21 @@ from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Time
 CLOCK_PS = 31_250  # 32 MHz, represented exactly at picosecond resolution.
 CLOCKS_PER_BIT = 16
 BIT_PS = CLOCK_PS * CLOCKS_PER_BIT  # 2 Mbaud.
+PIN_ONLY = os.environ.get("GATES") == "yes"
 
 
 async def reset(dut):
     await FallingEdge(dut.clk)
     dut.rst.value = 1
     dut.uart_rx.value = 1
-    dut.rx_serial.value = 1
-    dut.rx_ready.value = 1
-    dut.tx_valid.value = 0
-    dut.tx_data.value = 0
+    dut.ena.value = 1
+    dut.unused_ui.value = 0
+    dut.uio_in.value = 0
+    if not PIN_ONLY:
+        dut.rx_serial.value = 1
+        dut.rx_ready.value = 1
+        dut.tx_valid.value = 0
+        dut.tx_data.value = 0
     await ClockCycles(dut.clk, 4)
     await FallingEdge(dut.clk)
     dut.rst.value = 0
@@ -83,20 +90,25 @@ async def assert_idle(dut, cycles=12 * CLOCKS_PER_BIT):
     for _ in range(cycles):
         await RisingEdge(dut.clk)
         await ReadOnly()
-        assert int(dut.tx_serial.value) == 1
         assert int(dut.uart_tx.value) == 1
-        assert int(dut.rx_valid.value) == 0
+        assert int(dut.uo_out.value) & 0xFE == 0
+        assert int(dut.uio_out.value) == 0
+        assert int(dut.uio_oe.value) == 0
+        if not PIN_ONLY:
+            assert int(dut.tx_serial.value) == 1
+            assert int(dut.rx_valid.value) == 0
     await FallingEdge(dut.clk)
 
 
 @cocotb.test()
 async def reset_and_idle(dut):
     await setup(dut)
-    assert int(dut.tx_ready.value) == 1
+    if not PIN_ONLY:
+        assert int(dut.tx_ready.value) == 1
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def tx_all_bytes(dut):
     await setup(dut)
     monitor = cocotb.start_soon(check_frames(dut.tx_serial, range(256)))
@@ -109,7 +121,7 @@ async def tx_all_bytes(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def rx_all_bytes_back_to_back(dut):
     await setup(dut)
     monitor = cocotb.start_soon(check_rx(dut, range(256)))
@@ -134,7 +146,7 @@ async def echo_all_bytes(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def simultaneous_rx_tx_and_echo_burst(dut):
     await setup(dut)
     values = [0x00, 0xFF, 0x55, 0xAA]
@@ -160,7 +172,7 @@ async def simultaneous_rx_tx_and_echo_burst(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def rx_backpressure(dut):
     await setup(dut)
     dut.rx_ready.value = 0
@@ -185,7 +197,7 @@ async def rx_backpressure(dut):
     await monitor
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def tx_valid_held_while_busy(dut):
     await setup(dut)
     monitor = cocotb.start_soon(check_frames(dut.tx_serial, [0x55, 0xCA]))
@@ -206,7 +218,7 @@ async def tx_valid_held_while_busy(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def short_start_and_ignored_stop(dut):
     await setup(dut)
     dut.rx_serial.value = 0
@@ -222,7 +234,7 @@ async def short_start_and_ignored_stop(dut):
     await assert_idle(dut)
 
 
-@cocotb.test()
+@cocotb.test(skip=PIN_ONLY)
 async def reset_during_activity(dut):
     await setup(dut)
     await queue_tx(dut, 0x00)
@@ -246,4 +258,37 @@ async def reset_during_activity(dut):
     await send_frame(dut.uart_rx, 0x42)
     for monitor in [tx_monitor, rx_monitor, echo_monitor]:
         await monitor
+    await assert_idle(dut)
+
+
+@cocotb.test()
+async def pin_interface_and_reset(dut):
+    await setup(dut)
+    for level in [0x00, 0x55, 0xAA, 0xFF]:
+        dut.unused_ui.value = level & 0x7F
+        dut.uio_in.value = level
+        dut.ena.value = level & 1  # Advisory: no clock gating or output tri-states.
+        await assert_idle(dut, cycles=4)
+
+    dut.uart_rx.value = 0
+    await Timer(4 * CLOCK_PS, unit="ps")
+    dut.uart_rx.value = 1
+    await assert_idle(dut)
+
+    # Reset a partial received frame before it can produce an echo.
+    dut.uart_rx.value = 0
+    await Timer(3 * BIT_PS, unit="ps")
+    await reset(dut)
+    await assert_idle(dut)
+
+    # Reset while the echoed zero byte is being transmitted.
+    await send_frame(dut.uart_rx, 0x00)
+    await Timer(BIT_PS, unit="ps")
+    assert int(dut.uart_tx.value) == 0
+    await reset(dut)
+    await assert_idle(dut)
+
+    monitor = cocotb.start_soon(check_frame(dut.uart_tx, 0xA5))
+    await send_frame(dut.uart_rx, 0xA5)
+    await monitor
     await assert_idle(dut)

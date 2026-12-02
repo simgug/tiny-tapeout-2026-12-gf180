@@ -23,8 +23,9 @@ registers. The system clock must be an integer multiple of the baud rate;
 the cores recommend at least 16 system clocks per bit. The standalone RX/TX
 entities default to 100 MHz, while the echo top overrides them to 32 MHz.
 
-`RST` is synchronous and active high. Assert it across a rising `CLK` edge to
-clear reception, discard a pending byte, and abort transmission. TX returns
+`rst_n` is synchronous and active low at the Tiny Tapeout interface. Hold it
+low across a rising `clk` edge to clear reception, discard a pending byte, and
+abort transmission. Internally it is inverted into the cores' active-high `RST`. TX returns
 high after reset. Reset must be applied before use; declaration initializers
 are not a substitute for a hardware reset.
 
@@ -41,21 +42,33 @@ operation, leave at least one additional idle bit between input frames; short
 back-to-back bursts are tested, but unlimited continuous traffic is not a
 supported throughput guarantee.
 
-### Tiny Tapeout integration status
+### Tiny Tapeout interface and VHDL conversion
 
-The intended pin labels in `info.yaml` are `ui[0] = UART_RX` and
-`uo[0] = UART_TX`; the other user pins are unused. These are currently metadata
-only: the VHDL top exposes `CLK`, `RST`, `UART_RX`, and `UART_TX`, rather than the
-required Tiny Tapeout `ui_in`, `uo_out`, `uio_in`, `uio_out`, `uio_oe`, `ena`,
-`clk`, and `rst_n` interface. A hardware wrapper must implement the mapping,
-convert active-low `rst_n` to active-high `RST`, and drive unused outputs and
-bidirectional output enables appropriately before hardening or chip use.
+| Signal | Function |
+| --- | --- |
+| `clk` | 32 MHz system clock |
+| `rst_n` | Active-low synchronous reset |
+| `ui_in[0]` | UART RX; keep high when idle |
+| `uo_out[0]` | UART TX |
+| `uo_out[7:1]` | Driven low |
+| `uio_out`, `uio_oe` | Driven low; all bidirectional pins remain inputs |
+| `ui_in[7:1]`, `uio_in` | Unused |
+| `ena` | Advisory; the UART runs continuously while clocked |
 
-The existing GitHub Actions are unchanged. The template test action installs
-Icarus Verilog, whereas these VHDL tests require GHDL. A green local RTL test
-does not establish gate-level functionality, timing closure, tile fit, or
-fabrication readiness. Gate-level testing remains blocked by the missing
-Tiny Tapeout interface and corresponding hardened netlist.
+`info.yaml` lists `src/uart.vhdl`, which contains the RX core, TX core, and
+Tiny Tapeout top in dependency order. This single file is the source of truth.
+The `.vhdl` extension is required by the current Tiny Tapeout converter;
+`.vhd` does not trigger conversion. Keeping the hierarchy together also lets
+GHDL resolve direct entity instantiations and apply the 32 MHz / 2 Mbaud
+generic values during its per-file conversion. The flow generates Verilog
+under `src/generated/`; those files are build artifacts and are ignored by Git.
+
+The existing GitHub Actions are unchanged. The GDS action already installs
+GHDL and converts this VHDL source. The separate template test action installs
+Icarus only; native VHDL tests still need GHDL provisioned in that environment.
+Gate-level tests use Icarus, the hardened netlist, and GF180 standard-cell
+models. RTL or converted-Verilog simulation does not establish physical timing,
+tile fit, or fabrication readiness.
 
 See the official [top-level interface requirements](https://tinytapeout.com/hdl/important/),
 [VHDL guidance](https://tinytapeout.com/faq/#can-i-use-a-different-hdl-instead-of-verilog),
@@ -80,14 +93,15 @@ cores at 32 MHz and 2 Mbaud. The cocotb suite checks all 256 byte values in TX,
 RX, and echo operation; frame levels and bit durations; consecutive RX frames;
 simultaneous RX/TX; a short back-to-back echo burst; ready/valid backpressure;
 short start-pulse rejection; ignored stop-bit validation; and reset recovery.
-It produces `results.xml` and `tb.vcd`. See `test/README.md` for setup and
+The suite also checks the Tiny Tapeout pin mapping, unused outputs, and
+active-low reset during reception and transmission. It produces `results.xml`
+and `tb.vcd`. See `test/README.md` for setup and
 waveform viewing.
 
-### Hardware procedure after integration
+### Hardware procedure
 
 Select the project, provide a 32 MHz clock, hold the external RX line high,
-and apply reset. Once the Tiny Tapeout wrapper exists, use its active-low
-`rst_n` reset. Configure the serial host for 2 Mbaud, eight data bits, no parity,
+and apply the active-low `rst_n` reset. Configure the serial host for 2 Mbaud, eight data bits, no parity,
 one stop bit, and no flow control. Send known bytes such as `00`, `FF`, `55`,
 and `AA`, leaving at least 500 ns of extra idle time between frames, or send
 one byte and wait for its echo before sending the next. Check that the returned

@@ -1,6 +1,6 @@
 # UART testbench
 
-The native VHDL harness (`tb.vhd`) instantiates the echo top and separate RX/TX
+The native VHDL harness (`tb.vhd`) instantiates the Tiny Tapeout top and separate RX/TX
 cores. All instances use a 32 MHz clock and 2 Mbaud, with 16 clocks per UART
 bit. `test.py` drives the public serial and streaming ports; it does not depend
 on internal state names.
@@ -25,9 +25,15 @@ and put GHDL on `PATH`. If GHDL cannot load `cocotbvpi_ghdl.dll`, also add the
 GHDL `lib` directory and the Python environment's `cocotb/libs` directory to
 `PATH`. See [cocotb's GHDL notes](https://docs.cocotb.org/en/stable/simulator_support.html#ghdl).
 
+The design source is `src/uart.vhdl`: all three entities are kept together so
+the Tiny Tapeout GDS action can convert the complete hierarchy in one GHDL
+invocation. Do not split it into separately converted files or rename it to
+`.vhd`; neither works with the current conversion path.
+
 ## Coverage
 
-- Reset and idle levels.
+- Reset and idle levels, Tiny Tapeout pin mapping, unused outputs, and reset
+  recovery during reception and echo transmission.
 - All 256 TX bytes, checking start/data/stop levels every system-clock interval.
 - All 256 RX bytes as consecutive frames, with serial edges offset from `CLK`.
 - All 256 bytes echoed through the project top, with an extra idle bit between frames.
@@ -48,16 +54,29 @@ gtkwave tb.vcd tb.gtkw
 surfer tb.vcd
 ```
 
-## Template flow blockers
+## Gate-level simulation
 
-The GitHub Actions and RTL are unchanged by this documentation/testbench work.
-The template test action installs only Icarus; it does not provision the GHDL
-required by this Makefile. Therefore this local test setup alone does not make
-that action pass.
+After hardening, use the submitted netlist and an installed GF180 PDK:
 
-The top also lacks the required Tiny Tapeout pin interface. `make GATES=yes`
-stops with an explicit integration error until a compliant wrapper and matching
-hardened netlist exist. The original Verilog `tb.v` is retained as template
-scaffolding and is not used by the native VHDL tests. No gate-level pass is claimed.
+```sh
+cd test
+cp ../tt_submission/tt_um_simgug.v gate_level_netlist.v
+make -B GATES=yes
+python -m cocotb_tools.check_results results.xml
+```
+
+Run from the repository root and set `PDK_ROOT` to the directory containing
+`gf180mcuD`. `GATES=yes` selects the template's Icarus/GF180 flow and `tb.v`;
+it does not require GHDL. The three pin-level tests check reset/idle, all 256
+echoed bytes, and the pin interface/reset behavior. Seven independent-core
+tests are skipped because those extra core instances are absent from the
+hardened design. The gate-level waveform is `tb.fst`.
+
+The GitHub Actions are unchanged. The GDS action provisions GHDL for VHDL
+conversion and its gate-level action supplies the netlist/PDK. The separate
+standalone test action installs only Icarus, so it still needs GHDL provisioned
+to execute the native VHDL suite. A local converted-Verilog test is not a
+substitute for a hardened-netlist test.
+
 See the [Tiny Tapeout test guide](https://tinytapeout.com/hdl/testing/) and
 [project documentation](../docs/info.md) for integration details.

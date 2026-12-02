@@ -6,6 +6,8 @@
 @28
 tb.clk
 tb.rst
+tb.rst_n
+tb.ena
 tb.uart_rx
 tb.uart_tx
 @22
@@ -20,3 +22,7 @@ tb.rx_data[7:0]
 @28
 tb.rx_valid
 tb.rx_ready
+@22
+tb.uo_out[7:0]
+tb.uio_out[7:0]
+tb.uio_oe[7:0]

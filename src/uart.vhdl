@@ -1359,8 +1359,8 @@ entity UART_AXI4L is
     generic (
         UART_CLK_HZ : positive := 2_000_000;
         SYS_CLK_HZ : positive := 32_000_000;
-        FIFO_DEPTH_IN : positive := 8;
-        FIFO_DEPTH_OUT : positive := 8
+        FIFO_DEPTH_IN : positive := 2;
+        FIFO_DEPTH_OUT : positive := 2
     );
     port (
         CLK : in std_logic;

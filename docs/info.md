@@ -20,8 +20,9 @@ configured for eight bidirectional pins on `uio[7:0]`. UART read commands now
 return real GPIO register data. There is no simulation-only target in the
 chip hierarchy.
 
-The design requests **1x2 tiles**. A 1x1 hardening attempt occupied nearly all
-available placement area and failed when timing/slew repair needed more cells.
+The footprint is fixed at **1x1 tile**. Both FIFOs use the minimum supported
+depth of two bytes to leave room for the GPIO and physical repair cells.
+Placement targets 80% density; timing and physical checks remain enabled.
 
 The GPIO's `GPIO_E` polarity is 1=input, while Tiny Tapeout's `uio_oe` polarity
 is 1=output, so the wrapper explicitly inverts it. All pins are inputs after
@@ -61,13 +62,13 @@ a different interface and must not be used as the register-map reference.
 | Bit order within a byte | Least significant bit first |
 | Idle level | High |
 | Frame duration | 5 us |
-| Bridge input / output FIFO | 8 bytes / 8 bytes |
+| Bridge input / output FIFO | 2 bytes / 2 bytes |
 
 `SYS_CLK_HZ`, `UART_CLK_HZ`, and FIFO depths are elaboration-time generics.
 The clock must be an integer multiple of the baud rate; the UART cores
 recommend at least 16 clocks per bit. FIFO depths must be powers of two greater
-than one. The local integration overrides the bridge's 1024-byte output FIFO
-default to eight bytes. The standalone UART cores default to 100 MHz; the
+than one. The local integration overrides the bridge's 8-byte input and 1024-byte
+output FIFO defaults to two bytes each. The standalone UART cores default to 100 MHz; the
 integration overrides them to 32 MHz.
 
 `rst_n` is synchronous and active low. Hold it low across a rising `clk` edge

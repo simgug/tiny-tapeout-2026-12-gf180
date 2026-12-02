@@ -11,7 +11,7 @@ required by Tiny Tapeout's per-file VHDL conversion. Original author/version
 notices are retained. The local `UART_AXI4L` integration and Tiny Tapeout top
 follow the released units; they are not part of the upstream release.
 
-Both FIFO depths are overridden to 8 bytes in the local integration, instead
+Both FIFO depths are overridden to 2 bytes in the local integration, instead
 of the release's 8-byte input and 1024-byte output defaults. The released HDL
 is otherwise unmodified. Keep this provenance and license when updating it.
 

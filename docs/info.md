@@ -108,12 +108,15 @@ proof that the AXI write has completed.
 | --- | --- |
 | `clk` | 32 MHz system clock |
 | `rst_n` | Active-low synchronous reset |
-| `ui_in[0]` | UART RX; keep high when idle |
+| `ui_in[1]` | UART RX; keep high when idle |
 | `uo_out[0]` | UART TX; GPIO read responses, idle high between frames |
 | `uo_out[7:1]` | Driven low |
 | `uio[7:0]` | GPIO0 through GPIO7; individually programmable direction |
-| `ui_in[7:1]` | Unused |
+| `ui_in[7:2]`, `ui_in[0]` | Unused |
 | `ena` | Advisory; the design runs continuously while clocked |
+
+The RX/TX assignment follows Tiny Tapeout's recommended
+[UART-to-USB pinout](https://tinytapeout.com/specs/pinouts/#uart-to-usb).
 
 The bridge, its dependencies, and GPIO come from `AXI4S_to_AXI4L.zip` and
 `AXI4L_GPIO.zip` in

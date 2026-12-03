@@ -1514,7 +1514,7 @@ begin
         generic map (UART_CLK_HZ => UART_CLK_HZ, SYS_CLK_HZ => SYS_CLK_HZ)
         port map (
             CLK => clk, RST => not rst_n,
-            UART_RX => ui_in(0), UART_TX => uo_out(0),
+            UART_RX => ui_in(1), UART_TX => uo_out(0),
             AXI_AWADDR => AXI_AWADDR,
             AXI_AWVALID => AXI_AWVALID,
             AXI_AWREADY => AXI_AWREADY,

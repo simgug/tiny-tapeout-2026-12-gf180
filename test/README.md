@@ -6,6 +6,9 @@ only by cocotb. All instances use a 32 MHz clock and 2 Mbaud, with 16 clocks per
 bit. `test.py` drives the public serial and streaming ports; it does not depend
 on internal state names.
 
+Both harnesses map UART RX to `ui_in[1]` and UART TX to `uo_out[0]`.
+The other dedicated input pins are driven through `unused_ui`.
+
 ## Run locally
 
 Install GHDL 2.0 or newer, GNU Make, and Python in the same environment, then:

@@ -10,7 +10,7 @@ architecture sim of tb is
     signal uart_rx : std_logic := '1';
     signal uart_tx : std_logic;
     signal ena : std_logic := '1';
-    signal unused_ui : std_logic_vector(7 downto 1) := (others => '0');
+    signal unused_ui : std_logic_vector(6 downto 0) := (others => '0');
     signal ui_in, uo_out, uio_out, uio_oe : std_logic_vector(7 downto 0);
     signal uio_in : std_logic_vector(7 downto 0) := (others => '0');
     signal rst_n : std_logic;
@@ -45,7 +45,7 @@ architecture sim of tb is
     signal axi_rvalid : STD_LOGIC := '0';
     signal axi_rready : STD_LOGIC := '0';
 begin
-    ui_in <= unused_ui & uart_rx;
+    ui_in <= unused_ui(6 downto 1) & uart_rx & unused_ui(0);
     rst_n <= not rst;
     uart_tx <= uo_out(0);
 
